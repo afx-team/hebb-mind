@@ -48,11 +48,11 @@ def extract_last_turn(
         OSError: If the transcript cannot be read.
     """
     records = _load_records(Path(transcript_path))
-    user_indices = [index for index, record in enumerate(records) if _raw_user_text(record)]
-    if not user_indices:
+    starts = _turn_starts(records)
+    if not starts:
         return None
 
-    user_index = user_indices[-1]
+    turn_number, user_index = starts[-1]
     user_record = records[user_index]
     user_text = _clean_user_text(_raw_user_text(user_record))
     if not user_text:
@@ -85,7 +85,7 @@ def extract_last_turn(
         assistant_output=assistant_text,
         tools=_dedup(tools),
         mcps=_dedup(mcps),
-        turn=len(user_indices) - 1,
+        turn=turn_number,
     )
     timestamp = user_record.get("timestamp")
     session_id, cwd = _session_meta(records)
@@ -113,20 +113,17 @@ def extract_turns(transcript_path: str | Path) -> list[CodexTurn]:
         OSError: If the transcript cannot be read.
     """
     records = _load_records(Path(transcript_path))
-    raw_user_indices = [index for index, record in enumerate(records) if _raw_user_text(record)]
+    starts = _turn_starts(records)
     session_id, cwd = _session_meta(records)
     turns: list[CodexTurn] = []
 
-    for pos, user_index in enumerate(raw_user_indices):
+    for pos, (turn_number, user_index) in enumerate(starts):
         user_record = records[user_index]
-        raw_user = _raw_user_text(user_record)
-        if _is_context_user_text(raw_user):
-            continue
-        user_text = _clean_user_text(raw_user)
+        user_text = _clean_user_text(_raw_user_text(user_record))
         if not user_text:
             continue
 
-        next_user_index = raw_user_indices[pos + 1] if pos + 1 < len(raw_user_indices) else len(records)
+        next_user_index = starts[pos + 1][1] if pos + 1 < len(starts) else len(records)
         trailing = records[user_index + 1 : next_user_index]
         assistant_text = ""
         for record in reversed(trailing):
@@ -153,7 +150,7 @@ def extract_turns(transcript_path: str | Path) -> list[CodexTurn]:
             assistant_output=assistant_text,
             tools=_dedup(tools),
             mcps=_dedup(mcps),
-            turn=pos,
+            turn=turn_number,
         )
         timestamp = user_record.get("timestamp")
         turns.append(
@@ -224,6 +221,22 @@ def _message_text(record: dict[str, Any], *, role: str, block_type: str) -> str:
 def _raw_user_text(record: dict[str, Any]) -> str:
     """Return human input text from a Codex message record."""
     return _message_text(record, role="user", block_type="input_text")
+
+
+def _turn_starts(records: list[dict[str, Any]]) -> list[tuple[int, int]]:
+    """Pair raw user-message numbers with the record offsets of real prompts."""
+    starts: list[tuple[int, int]] = []
+    turn_number = 0
+    for index, record in enumerate(records):
+        raw = _raw_user_text(record)
+        if not raw:
+            continue
+        # Setup messages count towards the deduplication key, but cannot
+        # interrupt a prompt and its response. Short human prompts still can.
+        if not _is_context_user_text(raw):
+            starts.append((turn_number, index))
+        turn_number += 1
+    return starts
 
 
 def _is_context_user_text(raw: str) -> bool:

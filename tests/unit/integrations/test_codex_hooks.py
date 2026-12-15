@@ -7,7 +7,7 @@ from pathlib import Path
 
 from hebb.integrations.claude_code.transcript import TurnSummary
 from hebb.integrations.codex import install, stop, uninstall
-from hebb.integrations.codex.transcript import CodexTurn, extract_last_turn
+from hebb.integrations.codex.transcript import CodexTurn, extract_last_turn, extract_turns
 
 
 def _record(record_type: str, payload: dict, timestamp: str = "2026-06-29T01:02:03.456Z") -> str:
@@ -79,6 +79,48 @@ def test_codex_transcript_extracts_latest_turn_and_tools(tmp_path: Path) -> None
     assert turn.summary.tools == ["exec_command"]
     assert turn.summary.mcps == ["mcp__hebb__search_memory"]
     assert turn.summary.turn == 1
+
+
+def test_codex_context_does_not_split_a_turn(tmp_path: Path) -> None:
+    transcript = tmp_path / "rollout.jsonl"
+    prompt = "Explain why the build failed."
+    transcript.write_text(
+        "\n".join(
+            [
+                _message("user", "# AGENTS.md instructions for /repo"),
+                _message("user", prompt, timestamp="2026-06-29T02:00:00Z"),
+                _record("response_item", {"type": "function_call", "name": "exec_command"}),
+                _message("user", "<environment_context>project settings</environment_context>"),
+                _record("response_item", {"type": "function_call", "name": "mcp__docs__search"}),
+                _message("assistant", "The compiler is missing."),
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    latest = extract_last_turn(transcript)
+    assert latest is not None
+    assert latest.summary.user_input == prompt
+    assert latest.timestamp == "2026-06-29T02:00:00Z"
+    assert latest.summary.tools == ["exec_command"]
+    assert latest.summary.mcps == ["mcp__docs__search"]
+    assert latest.summary.turn == 1
+    assert extract_turns(transcript) == [latest]
+
+    with transcript.open("a", encoding="utf-8") as stream:
+        stream.write("\n" + _message("user", "How do I install the compiler?"))
+        stream.write("\n" + _message("assistant", "Use the package manager."))
+    turns = extract_turns(transcript)
+    assert [turn.summary.turn for turn in turns] == [1, 3]
+    assert turns[0] == latest
+    assert turns[1] == extract_last_turn(transcript)
+
+
+def test_codex_context_alone_cannot_seed_a_stop_memory(tmp_path: Path) -> None:
+    transcript = tmp_path / "rollout.jsonl"
+    transcript.write_text(_message("user", "# AGENTS.md instructions for /repo"), encoding="utf-8")
+    assert extract_last_turn(transcript, last_assistant_message="Ready.") is None
+    assert extract_turns(transcript) == []
 
 
 def test_codex_transcript_falls_back_to_assistant_record(tmp_path: Path) -> None:
