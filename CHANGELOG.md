@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
      3. Merge to main — publish.yml ships to PyPI on the pyproject.toml change
         and tags the release. -->
 
+## [Unreleased]
+
+### Fixed
+
+- Codex memory capture and session sync now keep replies and tool calls with
+  their original prompt when setup context appears mid-turn. Existing turn
+  numbers are preserved for deduplication.
+
 ## [0.3.0] - 2026-06-29
 
 ### Added
